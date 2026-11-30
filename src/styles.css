@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: #f8fafc;
+  --color-ink: #0f172a;
+  --color-brand-50: #eaf2f8;
+  --color-brand-100: #d6e6f2;
+  --color-brand-500: #1a6aa3;
+  --color-brand-600: #0d4c7c;
+  --color-brand-700: #0a3d64;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-canvas text-slate-700 antialiased; font-family: var(--font-sans); }
+
+/* In the components layer so utility classes (w-auto, w-24, py-1.5 …) can override it. */
+@layer components {
+  .input {
+    @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800
+           placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100
+           disabled:bg-slate-50 disabled:text-slate-500;
+  }
+  /* Dropdowns: custom arrow with proper spacing from the right edge */
+  select.input {
+    appearance: none;
+    padding-right: 2.5rem;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2394a3b8' stroke-width='1.8'%3e%3cpath d='m5 8 5 5 5-5' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e");
+    background-repeat: no-repeat;
+    background-position: right 0.875rem center;
+    background-size: 1rem;
+  }
+}
+
+@media print {
+  aside, header, .no-print { display: none !important; }
+}

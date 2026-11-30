@@ -1,0 +1,27 @@
+ID,Area,Scenario,Steps,Expected result
+TC-01,Auth,Login page has no sign-up,Open /login,"No ""Create an account"" link; note says accounts are created by the secretary"
+TC-02,Auth,Direct access to /register,Visit /register,404 page shown
+TC-03,Auth,Login with email,Enter valid email + password,Redirected to role dashboard
+TC-04,Auth,Login with Employee ID,Enter employee ID + password,Redirected to role dashboard
+TC-05,Auth,Wrong password,Enter wrong password,Generic invalid-credentials error
+TC-06,Auth,Deactivated account,Secretary deactivates faculty; faculty signs in,"Blocked with ""account not active"" message"
+TC-07,Auth,Protected routes,Open /faculty while signed out,Redirected to /login
+TC-08,Auth,Role isolation,Faculty opens /secretary,Redirected to /faculty
+TC-09,Secretary,Create faculty account,Faculty directory > Add faculty account > submit valid data,Success dialog with one-time temp password; row appears in directory
+TC-10,Secretary,Duplicate employee ID/email,Create account with an existing ID,Readable error; no orphan auth user
+TC-11,Secretary,Non-secretary calls function,Faculty invokes create-faculty,403 error
+TC-12,Auth,First login forces password change,Sign in with temp password,Redirected to /change-password; after saving goes to dashboard
+TC-13,Faculty,Dashboard stats,Open dashboard,Subjects/sections/students/pending match assignments
+TC-14,Faculty,Weekly schedule,Open My Schedule and click a block,Class details panel shows date/time/room/section
+TC-15,Faculty,Save draft grade,Edit a draft row > Save Draft,Value persists after reload
+TC-16,Faculty,Invalid grade,Enter 6.00 or 1.30,Row flagged; save blocked with scale message
+TC-17,Faculty,Submit single grade,Fill both grades > Submit to Registrar,Row becomes Submitted and locked
+TC-18,Faculty,Missing final,Leave final empty,Submit button disabled; counted in validation summary
+TC-19,Faculty,Edit locked grade via API,Try updating a submitted grade,Rejected by RLS
+TC-20,Faculty,Submit section,Complete all drafts > Review & Submit section,Section marked Submitted
+TC-21,Faculty,Request,Request-status Center > New request,Appears as Needs acknowledgment
+TC-22,Secretary,Acknowledge notice,Overview > Acknowledge Notice,Status updates; faculty gets a notification
+TC-23,Faculty,Calendar,Open Academic Calendar,Events and recurring classes render for the month
+TC-24,Faculty,Avatar upload,Account Settings > change photo,Photo shown in top bar
+TC-25,Security,Faculty edits own role,Update profiles.role via API,Rejected by trigger
+TC-26,Faculty,Data isolation,Query another faculty's assignments,No rows returned
