@@ -1,5 +1,6 @@
+import { createPortal } from "react-dom";
 import { Loader2, X } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useCallback, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -83,17 +84,43 @@ export function Banner({ tone = "amber", title, children, action }: { tone?: "am
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  return (
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cx("max-h-[90vh] w-full overflow-auto rounded-2xl bg-white p-6 shadow-xl", wide ? "max-w-xl" : "max-w-md")}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-ink">{title}</h2>
-          <button onClick={onClose} aria-label="Close" className="rounded-md p-1 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded-md p-1 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
+}
+
+interface ConfirmOpts { title: string; message: string; confirmLabel?: string; danger?: boolean }
+export function useConfirm() {
+  const [req, setReq] = useState<(ConfirmOpts & { resolve: (ok: boolean) => void }) | null>(null);
+  const confirm = useCallback((opts: ConfirmOpts) => new Promise<boolean>((resolve) => setReq({ ...opts, resolve })), []);
+  const close = (ok: boolean) => { req?.resolve(ok); setReq(null); };
+  const dialog = req ? (
+    <Modal title={req.title} onClose={() => close(false)}>
+      <p className="text-sm text-slate-600">{req.message}</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <Button type="button" onClick={() => close(false)}>Cancel</Button>
+        <Button type="button" variant="primary" className={req.danger ? "bg-red-600 hover:bg-red-700" : ""} onClick={() => close(true)}>
+          {req.confirmLabel ?? "Confirm"}
+        </Button>
+      </div>
+    </Modal>
+  ) : null;
+  return { confirm, dialog };
 }
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, Download } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
-import { DAY_PATTERN, downloadCsv, employmentLabel, timeRange } from "../shared/lib/format";
+import { DAY_PATTERN, downloadCsv, employmentLabel, timeRange, yearLabel } from "../shared/lib/format";
 import { studentCount } from "../shared/lib/queries";
 import { Badge, Button, Card, Empty, ErrorNote, PageHeader, Spinner, StatCard } from "../shared/components/ui";
 import { useMyLoad } from "./useFacultyData";
@@ -13,6 +13,7 @@ export default function AssignedClasses() {
   const { term, assignments, subjects, pending, totalStudents, loading, error } = useMyLoad();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [status, setStatus] = useState("");
+  useEffect(() => { setQ(params.get("q") ?? ""); }, [params]);
   if (!profile) return null;
 
   const list = assignments.filter((a) =>
@@ -49,7 +50,7 @@ export default function AssignedClasses() {
                   <h3 className="mt-4 text-lg font-semibold text-ink">{a.subject.title}</h3>
                   <p className="mt-2 text-sm text-slate-500">{sections.map((s) => s.section.name).join(" · ")} · {sections.reduce((n, s) => n + studentCount(s), 0)} students</p>
                   <p className="mt-1 text-xs text-slate-500">{DAY_PATTERN(a.days)} · {timeRange(a.start_time, a.end_time)} · {a.room}</p>
-                  <div className="mt-4 flex gap-2"><Link to={`/faculty/gradebook?a=${a.id}`}><Button><ArrowRight className="h-4 w-4" />View sections</Button></Link><Link to={`/faculty/gradebook?a=${a.id}`}><Button>Gradebook</Button></Link></div>
+                  <div className="mt-4 flex gap-2"><Link to={`/faculty/gradebook?a=${a.id}`}><Button variant="primary"><ArrowRight className="h-4 w-4" />Open gradebook</Button></Link></div>
                 </Card>
               );
             })}
@@ -63,7 +64,7 @@ export default function AssignedClasses() {
                 <tbody>{list.map((a) => (
                   <tr key={a.id} className="border-b border-slate-100">
                     <td className="px-5 py-3 text-slate-500">{a.subject.code}</td><td className="px-5 py-3 font-medium text-ink">{a.section.name}</td>
-                    <td className="px-5 py-3 text-slate-500">{a.section.program} – {a.section.year_level === 2 ? "2nd" : a.section.year_level} Yr</td><td className="px-5 py-3">{studentCount(a)}</td>
+                    <td className="px-5 py-3 text-slate-500">{a.section.program} – {yearLabel(a.section.year_level)} Yr</td><td className="px-5 py-3">{studentCount(a)}</td>
                     <td className="px-5 py-3 text-slate-500">{DAY_PATTERN(a.days)} {timeRange(a.start_time, a.end_time)} · {a.room}</td>
                     <td className="px-5 py-3">{a.final_status === "submitted" ? <Badge tone="teal">Submitted</Badge> : <Badge tone="amber">Pending</Badge>}</td>
                     <td className="px-5 py-3"><Link to={`/faculty/gradebook?a=${a.id}`} className="font-medium text-brand-600 hover:underline">View class →</Link></td>

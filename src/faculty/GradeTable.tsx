@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
-import { AlertTriangle, Download, Lock, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Download, Lock, Save, Search } from "lucide-react";
 import { must, supabase } from "../shared/lib/supabase";
 import { useAsync } from "../shared/lib/hooks";
-import { downloadCsv, fmtGrade, validGrade } from "../shared/lib/format";
+import { downloadCsv, fmtGrade, validGrade, yearLabel } from "../shared/lib/format";
 import type { Assignment, GradeRow } from "../shared/types";
-import { Badge, Banner, Button, Card, Empty, ErrorNote, Pagination, Spinner, cx } from "../shared/components/ui";
+import { Badge, Banner, Button, Card, Empty, ErrorNote, Pagination, Spinner, cx, useConfirm } from "../shared/components/ui";
 
 const PAGE = 10;
 type Edit = { midterm: string; final: string };
@@ -19,6 +19,15 @@ export default function GradeTable({ assignment, full, onChanged }: { assignment
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const { confirm, dialog } = useConfirm();
+  const dirtyCount = Object.keys(edits).length;
+
+  useEffect(() => {
+    if (!dirtyCount) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirtyCount]);
 
   const rows = useMemo(() => [...(data ?? [])].sort((a, b) => (a.status === b.status ? 0 : a.status === "draft" ? 1 : -1) || a.student.student_no.localeCompare(b.student.student_no)), [data]);
   const drafts = rows.filter((r) => r.status === "draft");
@@ -61,8 +70,27 @@ export default function GradeTable({ assignment, full, onChanged }: { assignment
     setBusy(null);
   }
 
+  async function saveAllDrafts() {
+    const edited = drafts.filter((r) => Boolean(edits[r.id]));
+    if (!edited.length) return;
+    setBusy("all"); setMsg(null);
+    let saved = 0;
+    for (const r of edited) {
+      if (!(await save(r))) { setBusy(null); return; }
+      saved++;
+    }
+    setEdits({});
+    setMsg({ ok: true, text: `Saved ${saved} draft grade${saved === 1 ? "" : "s"}.` });
+    reload();
+    setBusy(null);
+  }
+
   async function submitSection() {
-    if (!confirm(`Submit all ${drafts.length} remaining draft(s) in ${assignment.section.name} to the Registrar? Submitted grades are locked.`)) return;
+    if (!(await confirm({
+      title: "Submit section grades",
+      message: `Submit all ${drafts.length} remaining draft(s) in ${assignment.section.name} to the Registrar? Submitted grades are locked.`,
+      confirmLabel: "Submit section",
+    }))) return;
     setBusy("section"); setMsg(null);
     for (const r of drafts) if (edits[r.id] && !(await save(r))) { setBusy(null); return; }
     const { data: n, error } = await supabase.rpc("submit_section_grades", { p_assignment_id: assignment.id });
@@ -95,6 +123,11 @@ export default function GradeTable({ assignment, full, onChanged }: { assignment
             <option value="all">All records</option><option value="draft">Drafts</option><option value="submitted">Submitted</option>
           </select>
           {full && <Button size="sm" onClick={exportCsv}><Download className="h-3.5 w-3.5" />Export CSV</Button>}
+          {dirtyCount > 0 && (
+            <Button size="sm" variant="primary" loading={busy === "all"} onClick={saveAllDrafts}>
+              <Save className="h-3.5 w-3.5" />Save all drafts ({dirtyCount})
+            </Button>
+          )}
         </div>
       </div>
 
@@ -131,7 +164,7 @@ export default function GradeTable({ assignment, full, onChanged }: { assignment
                   <tr key={r.id} className={cx("border-b border-slate-100", !locked && "bg-amber-50/40")}>
                     <td className="px-5 py-3 text-slate-400">{r.student.student_no}</td>
                     <td className="px-5 py-3 font-medium text-ink">{r.student.full_name}</td>
-                    <td className="px-5 py-3 text-slate-500">{r.student.program} – {r.student.year_level === 1 ? "1st" : r.student.year_level === 2 ? "2nd" : r.student.year_level === 3 ? "3rd" : `${r.student.year_level}th`} Yr</td>
+                    <td className="px-5 py-3 text-slate-500">{r.student.program} – {yearLabel(r.student.year_level)} Yr</td>
                     <td className="px-5 py-3"><input className={inputCls(bM, false)} inputMode="decimal" disabled={locked} value={c.midterm} onChange={(e) => set(r, "midterm", e.target.value)} aria-label={`Midterm grade for ${r.student.full_name}`} /></td>
                     <td className="px-5 py-3"><input className={inputCls(bF, !locked && !c.final.trim())} inputMode="decimal" disabled={locked} placeholder={locked ? "" : "Required"} value={c.final} onChange={(e) => set(r, "final", e.target.value)} aria-label={`Final grade for ${r.student.full_name}`} /></td>
                     <td className="px-5 py-3">{locked ? <Badge tone="teal">● Submitted</Badge> : <Badge tone="amber">● {c.final.trim() ? "Draft" : "Draft · Final missing"}</Badge>}</td>
@@ -160,6 +193,7 @@ export default function GradeTable({ assignment, full, onChanged }: { assignment
         </div>
       </div>
       {full && drafts.length === 0 && rows.length > 0 && <div className="px-5 pb-5"><Banner tone="green" title="All grades for this section are submitted and locked.">Contact the Registrar for any correction.</Banner></div>}
+      {dialog}
     </Card>
   );
 }

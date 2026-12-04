@@ -13,7 +13,9 @@ begin
        or new.is_active is distinct from old.is_active
        or new.employment is distinct from old.employment
        or new.employee_id is distinct from old.employee_id
-       or new.email is distinct from old.email then
+       or new.email is distinct from old.email
+       or new.rank is distinct from old.rank
+       or new.department is distinct from old.department then
       raise exception 'Only the department secretary can change these fields';
     end if;
   end if;

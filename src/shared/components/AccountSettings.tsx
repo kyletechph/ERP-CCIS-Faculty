@@ -25,11 +25,17 @@ export default function AccountSettings({ crumb }: { crumb: string }) {
   async function uploadAvatar(f: File) {
     if (!f.type.startsWith("image/") || f.size > 2 * 1024 * 1024) return setMsg({ ok: false, text: "Choose an image under 2 MB." });
     setBusy(true); setMsg(null);
+    const prevUrl = profile!.avatar_url;
     const path = `${profile!.id}/avatar-${Date.now()}.${f.name.split(".").pop()}`;
     const up = await supabase.storage.from("avatars").upload(path, f, { upsert: true });
     if (up.error) { setBusy(false); return setMsg({ ok: false, text: up.error.message }); }
     const url = supabase.storage.from("avatars").getPublicUrl(path).data.publicUrl;
     const { error } = await supabase.from("profiles").update({ avatar_url: url }).eq("id", profile!.id);
+    if (!error && prevUrl) {
+      const marker = "/storage/v1/object/public/avatars/";
+      const idx = prevUrl.indexOf(marker);
+      if (idx >= 0) await supabase.storage.from("avatars").remove([decodeURIComponent(prevUrl.slice(idx + marker.length))]);
+    }
     setBusy(false);
     if (error) return setMsg({ ok: false, text: error.message });
     await refreshProfile(); setMsg({ ok: true, text: "Photo updated." });

@@ -52,8 +52,14 @@ export const ago = (s: string) => {
   return new Date(s).toLocaleDateString("en", { month: "short", day: "numeric" });
 };
 
+export const yearLabel = (y: number) => (y === 1 ? "1st" : y === 2 ? "2nd" : y === 3 ? "3rd" : `${y}th`);
+
 export function downloadCsv(filename: string, rows: (string | number | null)[][]) {
-  const esc = (v: string | number | null) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const esc = (v: string | number | null) => {
+    const s = String(v ?? "");
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
   const blob = new Blob([rows.map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

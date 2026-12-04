@@ -1,13 +1,12 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Download, FileSpreadsheet, Plus, Trash2, Users } from "lucide-react";
-import * as XLSX from "xlsx";
+import { Download, FileSpreadsheet, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { must, supabase } from "../shared/lib/supabase";
 import { useAsync } from "../shared/lib/hooks";
 import { DAY_LABELS, DAY_PATTERN, hhmm, timeRange } from "../shared/lib/format";
 import { studentCount } from "../shared/lib/queries";
-import type { Assignment, Section, Student, Subject } from "../shared/types";
-import { Badge, Button, Card, Empty, ErrorNote, Field, Modal, PageHeader, Spinner, cx } from "../shared/components/ui";
+import type { Assignment, Section, Student, Subject, Term } from "../shared/types";
+import { Badge, Button, Card, Empty, ErrorNote, Field, Modal, PageHeader, Spinner, cx, useConfirm } from "../shared/components/ui";
 import { useDeptData } from "./useDeptData";
 
 export default function TeachingLoads() {
@@ -15,7 +14,9 @@ export default function TeachingLoads() {
   const [params, setParams] = useSearchParams();
   const fid = params.get("faculty") ?? "";
   const [studentsFor, setStudentsFor] = useState<Assignment | null>(null);
+  const [editing, setEditing] = useState<Assignment | null>(null);
   const [err, setErr] = useState("");
+  const { confirm, dialog } = useConfirm();
   const lists = useAsync<{ subjects: Subject[]; sections: Section[] }>(async () => ({
     subjects: must(await supabase.from("subjects").select("*").order("code")) as Subject[],
     sections: must(await supabase.from("sections").select("*").order("name")) as Section[],
@@ -25,7 +26,12 @@ export default function TeachingLoads() {
   const faculty = d.faculty.find((f) => f.id === fid);
 
   async function remove(a: Assignment) {
-    if (!confirm(`Remove ${a.subject.code} · ${a.section.name} from ${faculty?.full_name}? Its grade records will be deleted.`)) return;
+    if (!(await confirm({
+      title: "Remove class assignment",
+      message: `Remove ${a.subject.code} · ${a.section.name} from ${faculty?.full_name}? Its grade records will be deleted.`,
+      confirmLabel: "Remove class",
+      danger: true,
+    }))) return;
     const { error } = await supabase.from("class_assignments").delete().eq("id", a.id);
     if (error) setErr(error.message); else d.reload();
   }
@@ -61,35 +67,52 @@ export default function TeachingLoads() {
                           <td className="px-5 py-3 text-slate-500">{DAY_PATTERN(a.days)} {timeRange(a.start_time, a.end_time)} · {a.room}</td>
                           <td className="px-5 py-3">{studentCount(a)}</td>
                           <td className="px-5 py-3">{a.final_status === "submitted" ? <Badge tone="green">Submitted</Badge> : <Badge tone="amber">Pending</Badge>}</td>
-                          <td className="px-5 py-3"><div className="flex justify-end gap-2"><Button size="sm" onClick={() => setStudentsFor(a)}><Users className="h-3.5 w-3.5" />Students</Button><Button size="sm" onClick={() => remove(a)} aria-label="Remove class"><Trash2 className="h-3.5 w-3.5" /></Button></div></td>
+                          <td className="px-5 py-3"><div className="flex justify-end gap-2"><Button size="sm" onClick={() => setStudentsFor(a)}><Users className="h-3.5 w-3.5" />Students</Button><Button size="sm" onClick={() => setEditing(a)} aria-label="Edit schedule"><Pencil className="h-3.5 w-3.5" /></Button><Button size="sm" onClick={() => remove(a)} aria-label="Remove class"><Trash2 className="h-3.5 w-3.5" /></Button></div></td>
                         </tr>))}</tbody></table></div>
                   )}
                 </Card>
-                <AssignForm termId={d.term.id} facultyId={fid} existing={mine} subjects={lists.data?.subjects ?? []} sections={lists.data?.sections ?? []} onSaved={() => { d.reload(); lists.reload(); }} />
+                <AssignForm termId={d.term.id} facultyId={fid} allAssignments={d.assignments} subjects={lists.data?.subjects ?? []} sections={lists.data?.sections ?? []} onSaved={() => { d.reload(); lists.reload(); }} />
               </>
             )}
           </>
         )}
       </div>
       {studentsFor && <StudentsModal a={studentsFor} onClose={() => { setStudentsFor(null); d.reload(); }} />}
+      {editing && <EditAssignmentModal a={editing} allAssignments={d.assignments} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); d.reload(); }} />}
+      {dialog}
     </>
   );
 }
 
-function TermCard({ term, onSaved }: { term: { academic_year: string; semester: string; grade_deadline: string | null } | null; onSaved: () => void }) {
-  const [open, setOpen] = useState(!term);
+function TermCard({ term, onSaved }: { term: Term | null; onSaved: () => void }) {
+  const [mode, setMode] = useState<"closed" | "new" | "deadline">(term ? "closed" : "new");
   const [ay, setAy] = useState("AY 2026–2027");
   const [sem, setSem] = useState("1st Semester");
-  const [dl, setDl] = useState("");
+  const [dl, setDl] = useState(term?.grade_deadline ?? "");
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
 
   async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setErr("");
-    await supabase.from("terms").update({ is_current: false }).eq("is_current", true);
+    if (mode === "deadline" && term) {
+      const { error } = await supabase.from("terms").update({ grade_deadline: dl || null }).eq("id", term.id);
+      setBusy(false);
+      if (error) return setErr(error.message);
+      setMode("closed"); onSaved();
+      return;
+    }
+    const { data: existing } = await supabase.from("terms").select("id").eq("academic_year", ay.trim()).eq("semester", sem).maybeSingle();
+    if (existing) {
+      setBusy(false);
+      return setErr("That term already exists.");
+    }
+    if (term) {
+      const { error: offErr } = await supabase.from("terms").update({ is_current: false }).eq("id", term.id);
+      if (offErr) { setBusy(false); return setErr(offErr.message); }
+    }
     const { error } = await supabase.from("terms").insert({ academic_year: ay.trim(), semester: sem, is_current: true, grade_deadline: dl || null });
     setBusy(false);
-    if (error) return setErr(error.message.includes("duplicate") ? "That term already exists." : error.message);
-    setOpen(false); onSaved();
+    if (error) return setErr(error.message);
+    setMode("closed"); onSaved();
   }
 
   return (
@@ -97,22 +120,48 @@ function TermCard({ term, onSaved }: { term: { academic_year: string; semester: 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="text-[10px] font-semibold tracking-wider text-slate-400">CURRENT TERM</p>
           <p className="font-semibold text-ink">{term ? `${term.semester} · ${term.academic_year}` : "No active term yet"}{term?.grade_deadline && <span className="ml-2 text-xs font-normal text-slate-500">Grades due {term.grade_deadline}</span>}</p></div>
-        {term && !open && <Button onClick={() => setOpen(true)}>Start a new term</Button>}
+        {term && mode === "closed" && (
+          <div className="flex gap-2">
+            <Button onClick={() => { setDl(term.grade_deadline ?? ""); setErr(""); setMode("deadline"); }}>Edit deadline</Button>
+            <Button onClick={() => { setDl(""); setErr(""); setMode("new"); }}>Start a new term</Button>
+          </div>
+        )}
       </div>
-      {open && (
+      {mode === "deadline" && term && (
+        <form onSubmit={save} className="mt-4 flex flex-wrap items-end gap-3">
+          <Field label="Grade submission deadline"><input className="input w-auto" type="date" value={dl} onChange={(e) => setDl(e.target.value)} /></Field>
+          <Button type="submit" variant="primary" loading={busy}>Save deadline</Button>
+          <Button type="button" onClick={() => setMode("closed")}>Cancel</Button>
+          <div className="w-full"><ErrorNote message={err} /></div>
+        </form>
+      )}
+      {mode === "new" && (
         <form onSubmit={save} className="mt-4 grid gap-4 sm:grid-cols-3">
           <Field label="Academic year"><input className="input" value={ay} onChange={(e) => setAy(e.target.value)} required /></Field>
           <Field label="Semester"><select className="input" value={sem} onChange={(e) => setSem(e.target.value)}><option>1st Semester</option><option>2nd Semester</option><option>Summer</option></select></Field>
           <Field label="Grade submission deadline"><input className="input" type="date" value={dl} onChange={(e) => setDl(e.target.value)} /></Field>
           <div className="sm:col-span-3"><ErrorNote message={err} /></div>
-          <div className="flex gap-2 sm:col-span-3"><Button type="submit" variant="primary" loading={busy}>{term ? "Set as current term" : "Create term"}</Button>{term && <Button type="button" onClick={() => setOpen(false)}>Cancel</Button>}</div>
+          <div className="flex gap-2 sm:col-span-3"><Button type="submit" variant="primary" loading={busy}>{term ? "Set as current term" : "Create term"}</Button>{term && <Button type="button" onClick={() => setMode("closed")}>Cancel</Button>}</div>
         </form>
       )}
     </Card>
   );
 }
 
-function AssignForm({ termId, facultyId, existing, subjects, sections, onSaved }: { termId: string; facultyId: string; existing: Assignment[]; subjects: Subject[]; sections: Section[]; onSaved: () => void }) {
+function findScheduleConflict(all: Assignment[], candidate: { id?: string; facultyId: string; sectionId: string; days: number[]; start: string; end: string; room: string }) {
+  const roomNorm = candidate.room.trim().toLowerCase();
+  for (const a of all) {
+    if (candidate.id && a.id === candidate.id) continue;
+    const overlap = a.days.some((d) => candidate.days.includes(d)) && hhmm(a.start_time) < candidate.end && candidate.start < hhmm(a.end_time);
+    if (!overlap) continue;
+    if (a.faculty_id === candidate.facultyId) return `Faculty schedule conflict with ${a.subject.code} · ${a.section.name} (${DAY_PATTERN(a.days)} ${timeRange(a.start_time, a.end_time)}).`;
+    if (a.section.id === candidate.sectionId) return `Section ${a.section.name} already has ${a.subject.code} at ${DAY_PATTERN(a.days)} ${timeRange(a.start_time, a.end_time)}.`;
+    if (roomNorm && a.room.trim().toLowerCase() === roomNorm) return `Room ${a.room} is already booked for ${a.subject.code} · ${a.section.name} (${DAY_PATTERN(a.days)} ${timeRange(a.start_time, a.end_time)}).`;
+  }
+  return null;
+}
+
+function AssignForm({ termId, facultyId, allAssignments, subjects, sections, onSaved }: { termId: string; facultyId: string; allAssignments: Assignment[]; subjects: Subject[]; sections: Section[]; onSaved: () => void }) {
   const blank = { subjectId: "", code: "", title: "", sectionId: "", secName: "", program: "", year: "2", days: [] as number[], start: "08:00", end: "09:30", room: "" };
   const [f, setF] = useState(blank);
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [ok, setOk] = useState("");
@@ -131,8 +180,8 @@ function AssignForm({ termId, facultyId, existing, subjects, sections, onSaved }
     e.preventDefault(); setErr(""); setOk("");
     if (!f.days.length) return setErr("Pick at least one day.");
     if (f.end <= f.start) return setErr("The end time is earlier than the start time. Check AM/PM — for example 10:00 AM to 1:00 PM, not 1:00 AM.");
-    const clash = existing.find((a) => a.days.some((x) => f.days.includes(x)) && hhmm(a.start_time) < f.end && f.start < hhmm(a.end_time));
-    if (clash) return setErr(`Schedule conflict with ${clash.subject.code} · ${clash.section.name} (${DAY_PATTERN(clash.days)} ${timeRange(clash.start_time, clash.end_time)}).`);
+    const clash = findScheduleConflict(allAssignments, { facultyId, sectionId: f.sectionId, days: f.days, start: f.start, end: f.end, room: f.room });
+    if (clash) return setErr(clash);
     setBusy(true);
     try {
       let subjectId = f.subjectId, sectionId = f.sectionId;
@@ -175,9 +224,52 @@ function AssignForm({ termId, facultyId, existing, subjects, sections, onSaved }
   );
 }
 
+function EditAssignmentModal({ a, allAssignments, onClose, onSaved }: { a: Assignment; allAssignments: Assignment[]; onClose: () => void; onSaved: () => void }) {
+  const [days, setDays] = useState<number[]>(a.days);
+  const [start, setStart] = useState(hhmm(a.start_time));
+  const [end, setEnd] = useState(hhmm(a.end_time));
+  const [room, setRoom] = useState(a.room);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const toggle = (d: number) => setDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setErr("");
+    if (!days.length) return setErr("Pick at least one day.");
+    if (end <= start) return setErr("End time must be later than start time.");
+    const clash = findScheduleConflict(allAssignments, { id: a.id, facultyId: a.faculty_id, sectionId: a.section.id, days, start, end, room });
+    if (clash) return setErr(clash);
+    setBusy(true);
+    const { error } = await supabase.from("class_assignments").update({ days, start_time: start, end_time: end, room: room.trim() }).eq("id", a.id);
+    setBusy(false);
+    if (error) setErr(error.message); else onSaved();
+  }
+
+  return (
+    <Modal title={`Edit schedule · ${a.subject.code} (${a.section.name})`} onClose={onClose} wide>
+      <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <span className="mb-1 block text-xs font-medium text-slate-600">Days</span>
+          <div className="flex flex-wrap gap-2">
+            {[1, 2, 3, 4, 5].map((d) => (
+              <button type="button" key={d} onClick={() => toggle(d)} className={cx("rounded-lg border px-3 py-1.5 text-sm font-medium", days.includes(d) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 bg-white text-slate-600")}>{DAY_LABELS[d]}</button>
+            ))}
+          </div>
+        </div>
+        <Field label="Start time"><input className="input" type="time" value={start} onChange={(e) => setStart(e.target.value)} required /></Field>
+        <Field label="End time"><input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} required /></Field>
+        <div className="sm:col-span-2"><Field label="Room"><input className="input" value={room} onChange={(e) => setRoom(e.target.value)} required /></Field></div>
+        <div className="sm:col-span-2"><ErrorNote message={err} /></div>
+        <div className="flex justify-end gap-2 sm:col-span-2"><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" loading={busy}>Save schedule</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
 function StudentsModal({ a, onClose }: { a: Assignment; onClose: () => void }) {
   const [text, setText] = useState("");
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
+  const { confirm, dialog } = useConfirm();
   const list = useAsync<{ student: Student }[]>(async () =>
     must(await supabase.from("enrollments").select("student:students(*)").eq("section_id", a.section.id)) as unknown as { student: Student }[], [a.section.id]);
   const rows = [...(list.data ?? [])].sort((x, y) => x.student.student_no.localeCompare(y.student.student_no));
@@ -187,6 +279,7 @@ function StudentsModal({ a, onClose }: { a: Assignment; onClose: () => void }) {
   async function importFile(file: File) {
     setErr(""); setMsg("");
     try {
+      const XLSX = await import("xlsx");
       const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
       const grid = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
       const cell = (r: unknown[], i: number) => (i >= 0 ? String(r[i] ?? "").trim() : "");
@@ -210,7 +303,8 @@ function StudentsModal({ a, onClose }: { a: Assignment; onClose: () => void }) {
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  function downloadTemplate() {
+  async function downloadTemplate() {
+    const XLSX = await import("xlsx");
     const ws = XLSX.utils.aoa_to_sheet([["Student ID", "Full Name"], ["2026-00001", "Juan A. Dela Cruz"], ["2026-00002", "Maria L. Santos"]]);
     ws["!cols"] = [{ wch: 14 }, { wch: 32 }];
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Class list");
@@ -233,7 +327,12 @@ function StudentsModal({ a, onClose }: { a: Assignment; onClose: () => void }) {
   }
 
   async function drop(s: Student) {
-    if (!confirm(`Remove ${s.full_name} from ${a.section.name}? Draft grades are removed too.`)) return;
+    if (!(await confirm({
+      title: "Remove student",
+      message: `Remove ${s.full_name} from ${a.section.name}? Draft grades are removed too.`,
+      confirmLabel: "Remove",
+      danger: true,
+    }))) return;
     const { error } = await supabase.from("enrollments").delete().eq("section_id", a.section.id).eq("student_id", s.id);
     if (error) setErr(error.message); else list.reload();
   }
@@ -257,6 +356,7 @@ function StudentsModal({ a, onClose }: { a: Assignment; onClose: () => void }) {
           {rows.map(({ student: s }) => <li key={s.id} className="flex items-center justify-between px-3 py-2"><span><span className="text-slate-400">{s.student_no}</span> · <span className="text-ink">{s.full_name}</span></span><button onClick={() => drop(s)} aria-label={`Remove ${s.full_name}`} className="text-slate-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button></li>)}
         </ul>
       )}
+      {dialog}
     </Modal>
   );
 }
